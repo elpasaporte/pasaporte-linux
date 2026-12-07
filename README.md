@@ -1,5 +1,7 @@
 # Pasaporte for Linux: "pasaporte" is Spanish for "passport"
 
+![El Pasaporte logo: a passport with a key on its cover](https://raw.githubusercontent.com/elpasaporte/.github/main/brand/logo.svg)
+
 A Linux desktop app for a [gopass](https://www.gopass.pw/) password store. It searches the store, copies passwords and one-time codes, and shows the passkeys that gopass keeps. It is the desktop companion to [puente](https://github.com/elpasaporte/puente), the browser extension, and part of the [elpasaporte](https://github.com/elpasaporte) family with [passwords-droid](https://github.com/elpasaporte/passwords-droid) on Android.
 
 It is written in Rust with GTK 4 and libadwaita, and wears puente's look: its blue accent and a soft aurora behind frosted lists, in light and dark.
