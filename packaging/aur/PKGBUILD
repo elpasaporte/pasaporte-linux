@@ -1,0 +1,42 @@
+# Maintainer: elpasaporte contributors
+#
+# A template: a release sets pkgver and runs updpkgsums, which replaces SKIP
+# with the tarball's checksum, then makepkg --printsrcinfo > .SRCINFO.
+pkgname=pasaporte-linux
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Search a gopass store, copy passwords and one-time codes, and see passkeys'
+arch=('x86_64' 'aarch64')
+url='https://github.com/elpasaporte/pasaporte-linux'
+license=('MIT')
+depends=('gtk4' 'libadwaita' 'gopass')
+makedepends=('cargo')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release -p pasaporte --features gui
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo test --frozen -p pasaporte-core
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  install -Dm755 target/release/pasaporte "$pkgdir/usr/bin/pasaporte"
+  install -Dm644 packaging/io.github.elpasaporte.Pasaporte.desktop "$pkgdir/usr/share/applications/io.github.elpasaporte.Pasaporte.desktop"
+  install -Dm644 packaging/io.github.elpasaporte.Pasaporte.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/io.github.elpasaporte.Pasaporte.svg"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

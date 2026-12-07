@@ -1,0 +1,6 @@
+/target
+
+# A password store's files never belong here; tests make their own.
+*.gpg
+*.asc
+.gpg-id

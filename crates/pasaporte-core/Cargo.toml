@@ -1,0 +1,23 @@
+[package]
+name = "pasaporte-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The store, entry, TOTP and passkey rules of Pasaporte, with no GTK."
+
+[dependencies]
+data-encoding = "2.11.1"
+hmac = "0.13.0"
+percent-encoding = "2.3.2"
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+sha1 = "0.11.0"
+sha2 = "0.11.3"
+thiserror = "2.0.21"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[lints]
+workspace = true

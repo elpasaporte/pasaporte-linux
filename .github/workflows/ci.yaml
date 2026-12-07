@@ -1,0 +1,64 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  core:
+    # The core and the lints without the window, as `just ci` runs them
+    # anywhere, Linux and macOS alike.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable --no-self-update && rustup default stable && rustup component add clippy rustfmt
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: core-${{ matrix.os }}-${{ hashFiles('Cargo.lock') }}
+      - run: just ci
+
+  gui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev desktop-file-utils
+      - run: rustup update stable --no-self-update && rustup default stable && rustup component add clippy
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: gui-${{ hashFiles('Cargo.lock') }}
+      - run: just lint-gui
+      - run: just build
+      - run: desktop-file-validate packaging/io.github.elpasaporte.Pasaporte.desktop
+
+  gopass:
+    # Decrypts a throwaway store with the gopass release the passkey format
+    # follows, and the runner's gpg.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+      - run: go install github.com/gopasspw/gopass@v1.17.6
+      - run: rustup update stable --no-self-update && rustup default stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - run: just test-gopass

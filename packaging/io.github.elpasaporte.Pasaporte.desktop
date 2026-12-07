@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Pasaporte
+GenericName=Password Store
+Comment=Search a gopass store, copy passwords and one-time codes, and see passkeys
+Exec=pasaporte
+Icon=io.github.elpasaporte.Pasaporte
+Terminal=false
+Categories=Utility;Security;GTK;
+Keywords=gopass;pass;password;totp;otp;passkey;
+StartupNotify=true
+StartupWMClass=io.github.elpasaporte.Pasaporte
