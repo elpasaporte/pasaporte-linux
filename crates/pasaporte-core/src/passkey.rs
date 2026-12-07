@@ -5,8 +5,8 @@
 //! 1, the private key as base64url PKCS#8). It also reads them from any other
 //! folder named `passkeys`. This module reads those lines as gopass does and
 //! refuses what gopass would refuse; it never signs and never writes, which is
-//! what the browser extension, puente, and passwords-droid do. The format is
-//! the one passwords-droid's `core/passkey` ports, and the tests read the same
+//! what the browser extension, puente, and pasaporte-android do. The format is
+//! the one pasaporte-android's `core/passkey` ports, and the tests read the same
 //! lines made by gopass's own Go code.
 
 use data_encoding::BASE64URL_NOPAD;

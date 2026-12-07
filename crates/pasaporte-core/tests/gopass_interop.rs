@@ -1,6 +1,6 @@
 //! Against `fixtures/gopass-1.17.6.json`: passkeys made by gopass's own
 //! `pkg/passkey` v1.17.6 with test keys made for that file, the same fixture
-//! passwords-droid checks. Reading those lines here must give what gopass
+//! pasaporte-android checks. Reading those lines here must give what gopass
 //! wrote, and writing them back must give the same bytes.
 
 use pasaporte_core::passkey::{self, Passkey};

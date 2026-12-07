@@ -4,7 +4,7 @@
 //!
 //! `gh` finds `dev/github.com/parham`, and puts it above `shopping/greenhouse`
 //! because the match is contiguous. The rule and its tests are the ones
-//! passwords-droid's `Search` carries, so both apps order results alike.
+//! pasaporte-android's `Search` carries, so both apps order results alike.
 
 const CONTIGUOUS: i64 = 8;
 const WORD_START: i64 = 6;
