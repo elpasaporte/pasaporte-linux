@@ -145,7 +145,7 @@ impl Detail {
             }
             login.push(row.upcast());
         }
-        if let Some(uri) = entry.otp() {
+        if let Some(uri) = entry.otp().map(Zeroizing::new) {
             login.push(match Totp::parse(&uri) {
                 Some(totp) => self.otp_row(totp).upcast(),
                 None => row("One-time code", "This otpauth URI is not a TOTP code Pasaporte can make.").upcast(),

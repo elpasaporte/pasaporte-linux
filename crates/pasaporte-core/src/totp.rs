@@ -6,6 +6,7 @@
 
 use hmac::{EagerHash, Hmac, KeyInit, Mac};
 use percent_encoding::percent_decode_str;
+use zeroize::Zeroizing;
 
 const DEFAULT_DIGITS: u32 = 6;
 const DEFAULT_PERIOD: u64 = 30;
@@ -30,10 +31,11 @@ impl Algorithm {
     }
 }
 
-/// A configured generator. Its `Debug` leaves the secret out.
+/// A configured generator. Its `Debug` leaves the secret out, and the secret
+/// is wiped when it is dropped.
 #[derive(Clone)]
 pub struct Totp {
-    secret: Vec<u8>,
+    secret: Zeroizing<Vec<u8>>,
     pub digits: u32,
     pub period: u64,
     pub algorithm: Algorithm,
@@ -57,7 +59,7 @@ impl Totp {
     /// `None` when [uri] is not a TOTP URI this can use.
     pub fn parse(uri: &str) -> Option<Self> {
         // Pasted secrets often keep the spaces they were displayed with.
-        let uri = uri.trim().replace(' ', "%20");
+        let uri = Zeroizing::new(uri.trim().replace(' ', "%20"));
         let rest = uri.get(..SCHEME.len()).filter(|s| s.eq_ignore_ascii_case(SCHEME)).map(|_| &uri[SCHEME.len()..])?;
         let (location, query) = rest.split_once('?').unwrap_or((rest, ""));
         let (kind, label) = location.split_once('/').unwrap_or((location, ""));
@@ -70,17 +72,17 @@ impl Totp {
         let mut algorithm = Algorithm::Sha1;
         let mut issuer = None;
         for (key, value) in query.split('&').filter_map(|part| part.split_once('=')) {
-            let value = decode(value);
+            let value = Zeroizing::new(decode(value));
             match key.to_ascii_lowercase().as_str() {
                 "secret" => secret = Some(base32(&value)?),
                 "digits" => digits = value.parse().ok().filter(|d| (6..=9).contains(d))?,
                 "period" => period = value.parse().ok().filter(|&p| p > 0).unwrap_or(DEFAULT_PERIOD),
                 "algorithm" => algorithm = Algorithm::parse(&value)?,
-                "issuer" => issuer = Some(value),
+                "issuer" => issuer = Some(value.as_str().to_owned()),
                 _ => {}
             }
         }
-        let secret = secret.filter(|s| !s.is_empty())?;
+        let secret = secret.filter(|s: &Zeroizing<Vec<u8>>| !s.is_empty())?;
         let label = decode(label);
         let (label_issuer, account) = label.split_once(':').map_or(("", label.as_str()), |(i, a)| (i, a));
         Some(Self {
@@ -138,9 +140,9 @@ fn non_empty(text: &str) -> Option<String> {
 
 /// RFC 4648 base32, forgiving of the spaces, dashes, lower case and missing
 /// padding people paste.
-fn base32(text: &str) -> Option<Vec<u8>> {
+fn base32(text: &str) -> Option<Zeroizing<Vec<u8>>> {
     const ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-    let mut out = Vec::new();
+    let mut out = Zeroizing::new(Vec::new());
     let mut buffer: u16 = 0;
     let mut bits = 0;
     for c in text.chars().filter(|c| !matches!(c, ' ' | '-' | '=')) {

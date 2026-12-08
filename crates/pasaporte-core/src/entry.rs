@@ -21,6 +21,10 @@
 //! starts the YAML is not shown. A file nobody can make sense of is still a
 //! password on its first line and notes after it, which is how `pass show`
 //! reads it. This app never writes an entry, so nothing here formats one back.
+//!
+//! An [Entry] and its [Field]s wipe their text when dropped.
+
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 const OTP_SCHEME: &str = "otpauth://";
 const USERNAME_KEYS: [&str; 4] = ["login", "username", "user", "email"];
@@ -32,6 +36,15 @@ pub struct Field {
     pub key: String,
     pub value: String,
 }
+
+impl Drop for Field {
+    fn drop(&mut self) {
+        self.key.zeroize();
+        self.value.zeroize();
+    }
+}
+
+impl ZeroizeOnDrop for Field {}
 
 impl Field {
     /// Whether the value is a secret to mask, like the password.
@@ -50,6 +63,16 @@ pub struct Entry {
     pub notes: String,
     pub yaml: bool,
 }
+
+impl Drop for Entry {
+    fn drop(&mut self) {
+        self.password.zeroize();
+        self.otp_line.zeroize();
+        self.notes.zeroize();
+    }
+}
+
+impl ZeroizeOnDrop for Entry {}
 
 impl Entry {
     pub fn parse(text: &str) -> Self {
@@ -71,7 +94,7 @@ impl Entry {
         }
         entry.fields.extend(mapping);
         notes.extend(comments);
-        notes.join("\n").trim_end().clone_into(&mut entry.notes);
+        entry.notes = trimmed_end(notes.join("\n"));
         entry
     }
 
@@ -99,7 +122,8 @@ impl Entry {
 
     /// The one-time-code URI, looked up in gopass's order: an `otpauth` field,
     /// then an `otpauth://` line in the body, then a `totp` field holding a URI
-    /// or only the base32 secret. Keys match in any case.
+    /// or only the base32 secret. Keys match in any case. The URI holds the
+    /// secret, so the caller should wipe it, as [Zeroizing] does.
     pub fn otp(&self) -> Option<String> {
         if let Some(value) = self.otp_field("otpauth") {
             if let Some(rest) = value.strip_prefix("//") {
@@ -116,10 +140,10 @@ impl Entry {
         if value.starts_with(OTP_SCHEME) {
             return Some(value.to_owned());
         }
-        let secret: String = value.chars().filter(|c| *c != ' ').collect();
+        let secret: Zeroizing<String> = Zeroizing::new(value.chars().filter(|c| *c != ' ').collect());
         let base32 = secret.trim_end_matches('=');
         (base32.len() >= 16 && base32.chars().all(|c| c.is_ascii_alphabetic() || ('2'..='7').contains(&c)))
-            .then(|| format!("{OTP_SCHEME}totp/totp?secret={secret}"))
+            .then(|| format!("{OTP_SCHEME}totp/totp?secret={}", secret.as_str()))
     }
 
     fn otp_field(&self, key: &str) -> Option<&str> {
@@ -181,10 +205,9 @@ fn yaml_mapping<'a>(lines: &[&'a str]) -> Option<(Vec<Field>, Vec<&'a str>)> {
         let value = if value.starts_with('|') || value.starts_with('>') {
             let folded = value.starts_with('>');
             let text: Vec<&str> = dedent(block);
-            let joined = if folded { text.join(" ") } else { text.join("\n") };
-            joined.trim_end().to_owned()
+            trimmed_end(if folded { text.join(" ") } else { text.join("\n") })
         } else if value.is_empty() {
-            dedent(block).join("\n").trim_end().to_owned()
+            trimmed_end(dedent(block).join("\n"))
         } else if block.iter().all(|l| l.trim().is_empty()) {
             unquote(value)
         } else {
@@ -227,6 +250,12 @@ fn fold_plain(first: &str, block: &[&str]) -> Option<String> {
         out.push_str(line);
     }
     Some(out)
+}
+
+/// [text] without its trailing whitespace, in place, so no unwiped copy is left.
+fn trimmed_end(mut text: String) -> String {
+    text.truncate(text.trim_end().len());
+    text
 }
 
 fn dedent<'a>(block: &[&'a str]) -> Vec<&'a str> {

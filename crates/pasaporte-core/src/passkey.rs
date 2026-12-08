@@ -11,6 +11,7 @@
 
 use data_encoding::BASE64URL_NOPAD;
 use serde_json::{Map, Value};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 /// The folder new passkeys go to, gopass's default `passkey.prefix`.
 pub const PREFIX: &str = "passkeys";
@@ -55,7 +56,8 @@ impl Algorithm {
     }
 }
 
-/// One passkey line. Its `Debug` leaves the private key out.
+/// One passkey line. Its `Debug` leaves the private key out, and the line's
+/// strings, the private key among them, are wiped when it is dropped.
 #[derive(Clone)]
 pub struct Passkey {
     pub id: Vec<u8>,
@@ -73,6 +75,33 @@ pub struct Passkey {
     json: Map<String, Value>,
 }
 
+impl Drop for Passkey {
+    fn drop(&mut self) {
+        self.json.values_mut().for_each(wipe);
+    }
+}
+
+impl ZeroizeOnDrop for Passkey {}
+
+/// A JSON object whose strings are wiped when it is dropped.
+struct WipedJson(Map<String, Value>);
+
+impl Drop for WipedJson {
+    fn drop(&mut self) {
+        self.0.values_mut().for_each(wipe);
+    }
+}
+
+/// Wipes the strings of [value], which serde_json cannot do itself.
+fn wipe(value: &mut Value) {
+    match value {
+        Value::String(text) => text.zeroize(),
+        Value::Array(items) => items.iter_mut().for_each(wipe),
+        Value::Object(members) => members.values_mut().for_each(wipe),
+        Value::Null | Value::Bool(_) | Value::Number(_) => {}
+    }
+}
+
 impl std::fmt::Debug for Passkey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Passkey({} at {}, {})", self.label(), self.rp_id, self.credential_id())
@@ -82,11 +111,16 @@ impl std::fmt::Debug for Passkey {
 impl Passkey {
     /// Reads one line's JSON, refusing what gopass would refuse too.
     pub fn decode(json: &str) -> Result<Self, PasskeyError> {
-        let Value::Object(object) = serde_json::from_str(json.trim()).map_err(|e| invalid(e.to_string()))? else {
+        let mut value: Value = serde_json::from_str(json.trim()).map_err(|e| invalid(e.to_string()))?;
+        let Value::Object(object) = &mut value else {
+            wipe(&mut value);
             return Err(invalid("not a JSON object"));
         };
+        // Wiped on every way out, a refusal included.
+        let mut object = WipedJson(std::mem::take(object));
         // Go's decoder matches member names in any case.
-        let member = |name: &str| object.get(name).or_else(|| object.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v));
+        let member =
+            |name: &str| object.0.get(name).or_else(|| object.0.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v));
         let string = |name: &str| -> Result<String, PasskeyError> {
             match member(name) {
                 None | Some(Value::Null) => Ok(String::new()),
@@ -94,7 +128,10 @@ impl Passkey {
                 Some(_) => Err(invalid(format!("{name} is not a string"))),
             }
         };
-        let bytes = |name: &str| string(name).and_then(|s| base64url(&s).ok_or_else(|| invalid(format!("{name} is not base64url"))));
+        let bytes = |name: &str| {
+            let text = Zeroizing::new(string(name)?);
+            base64url(&text).ok_or_else(|| invalid(format!("{name} is not base64url")))
+        };
         let boolean = |name: &str| match member(name) {
             None | Some(Value::Null) => Ok(true),
             Some(Value::Bool(b)) => Ok(*b),
@@ -110,7 +147,7 @@ impl Passkey {
         if version != Some(SCHEMA_VERSION) {
             return Err(invalid(format!("unsupported schema version {version:?}")));
         }
-        let algorithm = key_algorithm(&bytes("key")?)?;
+        let algorithm = key_algorithm(&Zeroizing::new(bytes("key")?))?;
         let cose = number("coseAlg")?.map_or(Some(0), |n| n.as_i64()).ok_or_else(|| invalid("coseAlg"))?;
         if cose != 0 && cose != algorithm.cose_id() {
             return Err(invalid(format!("algorithm {cose} does not match the {} key", algorithm.name())));
@@ -134,7 +171,7 @@ impl Passkey {
             backup_eligible: boolean("backupEligible")?,
             backup_state: boolean("backupState")?,
             created,
-            json: object.clone(),
+            json: std::mem::take(&mut object.0),
         };
         passkey.validate()?;
         Ok(passkey)
