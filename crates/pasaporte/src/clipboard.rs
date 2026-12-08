@@ -11,9 +11,16 @@ use pasaporte_core::CLIPBOARD_CLEAR_AFTER;
 
 #[derive(Default)]
 pub struct SecretClipboard {
-    /// The clipboard holding a secret, and the timer that clears it. The timer
-    /// empties this before it ends, so a source GLib dropped is never removed again.
-    pending: RefCell<Option<(gdk::Clipboard, glib::SourceId)>>,
+    /// The clipboard holding a secret, what this put there, and the timer that
+    /// clears it. The timer empties this before it ends, so a source GLib
+    /// dropped is never removed again.
+    pending: RefCell<Option<Pending>>,
+}
+
+struct Pending {
+    clipboard: gdk::Clipboard,
+    provider: gdk::ContentProvider,
+    timer: glib::SourceId,
 }
 
 impl SecretClipboard {
@@ -31,32 +38,34 @@ impl SecretClipboard {
         let this: Weak<Self> = Rc::downgrade(self);
         let timer = glib::timeout_add_local_once(CLIPBOARD_CLEAR_AFTER, move || {
             if let Some(this) = this.upgrade()
-                && let Some((clipboard, _fired)) = this.pending.take()
+                && let Some(Pending { clipboard, provider, timer: _fired }) = this.pending.take()
             {
-                clear(&clipboard);
+                clear(&clipboard, &provider);
             }
         });
-        self.pending.replace(Some((clipboard, timer)));
+        self.pending.replace(Some(Pending { clipboard, provider, timer }));
     }
 
     /// Clears now what this copied, as when the window closes.
     pub fn clear_now(&self) {
-        if let Some((clipboard, timer)) = self.pending.take() {
+        if let Some(Pending { clipboard, provider, timer }) = self.pending.take() {
             timer.remove();
-            clear(&clipboard);
+            clear(&clipboard, &provider);
         }
     }
 
     fn cancel(&self) {
-        if let Some((_, timer)) = self.pending.take() {
-            timer.remove();
+        if let Some(pending) = self.pending.take() {
+            pending.timer.remove();
         }
     }
 }
 
-/// Empties [clipboard] only while it still holds what this app put there.
-fn clear(clipboard: &gdk::Clipboard) {
-    if clipboard.is_local() {
+/// Empties [clipboard] only while it still holds [provider], the secret this
+/// put there: not after another app copied, nor after the person copied other
+/// text inside this one.
+fn clear(clipboard: &gdk::Clipboard, provider: &gdk::ContentProvider) {
+    if clipboard.content().as_ref() == Some(provider) {
         let _ = clipboard.set_content(None::<&gdk::ContentProvider>);
     }
 }
