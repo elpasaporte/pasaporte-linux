@@ -49,15 +49,8 @@ impl Gopass {
         if let Some(program) = env::var_os(BINARY_ENV) {
             return Ok(Self::at(program));
         }
-        let home = env::var_os("HOME").map(PathBuf::from);
-        let extra = ["/usr/local/bin", "/usr/bin"]
-            .map(PathBuf::from)
-            .into_iter()
-            .chain(home.into_iter().flat_map(|home| [home.join("go/bin"), home.join(".local/bin"), home.join(".nix-profile/bin")]));
-        env::var_os("PATH")
-            .iter()
-            .flat_map(env::split_paths)
-            .chain(extra)
+        let path = env::var_os("PATH");
+        search_dirs(path.as_deref(), env::var_os("HOME").map(PathBuf::from))
             .map(|dir| dir.join("gopass"))
             .find(|path| path.is_file())
             .map(Self::at)
@@ -123,6 +116,17 @@ impl Gopass {
         }
         String::from_utf8(stdout).map_err(|_| Error::NotUtf8)
     }
+}
+
+/// The folders to look for gopass in: `$PATH`'s, then the usual install
+/// folders. Only absolute ones: an empty or relative part of `$PATH` would
+/// find a `gopass` in whatever folder the app was started from.
+fn search_dirs(path: Option<&OsStr>, home: Option<PathBuf>) -> impl Iterator<Item = PathBuf> {
+    let extra = ["/usr/local/bin", "/usr/bin"]
+        .map(PathBuf::from)
+        .into_iter()
+        .chain(home.into_iter().flat_map(|home| [home.join("go/bin"), home.join(".local/bin"), home.join(".nix-profile/bin")]));
+    path.into_iter().flat_map(env::split_paths).chain(extra).filter(|dir| dir.is_absolute())
 }
 
 fn drain(pipe: Option<impl Read + Send + 'static>) -> thread::JoinHandle<io::Result<Vec<u8>>> {
@@ -215,6 +219,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let gopass = script(dir.path(), "echo '~/.local/share/gopass/stores/root'").env("GOPASS_HOMEDIR", "/home/test");
         assert_eq!(gopass.store_dir().unwrap(), PathBuf::from("/home/test/.local/share/gopass/stores/root"));
+    }
+
+    #[test]
+    fn looks_only_in_absolute_folders() {
+        let dirs: Vec<PathBuf> = search_dirs(Some(OsStr::new("/opt/bin::bin:./x")), Some(PathBuf::from("relative-home"))).collect();
+        assert_eq!(dirs, [PathBuf::from("/opt/bin"), PathBuf::from("/usr/local/bin"), PathBuf::from("/usr/bin")]);
     }
 
     #[test]
