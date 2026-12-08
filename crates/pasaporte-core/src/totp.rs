@@ -18,6 +18,18 @@ pub enum Algorithm {
     Sha512,
 }
 
+impl Algorithm {
+    /// `None` for an algorithm this cannot compute, rather than a wrong code.
+    fn parse(name: &str) -> Option<Self> {
+        match name.to_ascii_uppercase().as_str() {
+            "SHA1" | "SHA-1" => Some(Self::Sha1),
+            "SHA256" | "SHA-256" => Some(Self::Sha256),
+            "SHA512" | "SHA-512" => Some(Self::Sha512),
+            _ => None,
+        }
+    }
+}
+
 /// A configured generator. Its `Debug` leaves the secret out.
 #[derive(Clone)]
 pub struct Totp {
@@ -63,13 +75,7 @@ impl Totp {
                 "secret" => secret = Some(base32(&value)?),
                 "digits" => digits = value.parse().ok().filter(|d| (6..=9).contains(d))?,
                 "period" => period = value.parse().ok().filter(|&p| p > 0).unwrap_or(DEFAULT_PERIOD),
-                "algorithm" => {
-                    algorithm = match value.to_ascii_uppercase().as_str() {
-                        "SHA256" => Algorithm::Sha256,
-                        "SHA512" => Algorithm::Sha512,
-                        _ => Algorithm::Sha1,
-                    }
-                }
+                "algorithm" => algorithm = Algorithm::parse(&value)?,
                 "issuer" => issuer = Some(value),
                 _ => {}
             }
@@ -216,6 +222,14 @@ mod tests {
     }
 
     #[test]
+    fn names_the_algorithm_in_any_spelling() {
+        for (name, algorithm) in [("sha1", Algorithm::Sha1), ("SHA-256", Algorithm::Sha256), ("Sha-512", Algorithm::Sha512)] {
+            let totp = Totp::parse(&format!("otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&algorithm={name}")).unwrap();
+            assert_eq!(totp.algorithm, algorithm, "{name}");
+        }
+    }
+
+    #[test]
     fn rejects_what_it_cannot_use() {
         for bad in [
             "",
@@ -226,6 +240,8 @@ mod tests {
             "otpauth://totp/x?secret=not!base32",
             "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&digits=5",
             "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&digits=10",
+            "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&algorithm=MD5",
+            "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&algorithm=",
         ] {
             assert!(Totp::parse(bad).is_none(), "{bad}");
         }
