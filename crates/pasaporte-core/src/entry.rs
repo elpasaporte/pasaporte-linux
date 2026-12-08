@@ -190,9 +190,34 @@ fn unquote(value: &str) -> String {
         return inner.replace("''", "'");
     }
     if let Some(inner) = value.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
-        return inner.replace("\\\"", "\"").replace("\\n", "\n").replace("\\\\", "\\");
+        return unescape(inner);
     }
     value.to_owned()
+}
+
+/// The escapes of a double-quoted YAML scalar, read left to right so that an
+/// escaped backslash is never read again as the start of an escape. One this
+/// does not know is kept as written.
+fn unescape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some(escaped @ ('"' | '\\' | '/')) => out.push(escaped),
+            Some(other) => {
+                out.push('\\');
+                out.push(other);
+            }
+            None => out.push('\\'),
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -288,6 +313,19 @@ mod tests {
         assert!(entry.yaml);
         assert_eq!(entry.notes, "user: in the body");
         assert_eq!(entry.fields, [field("url", "https://example.com"), field("empty", "")]);
+    }
+
+    #[test]
+    fn decodes_double_quoted_escapes_in_one_pass() {
+        let entry = Entry::parse(
+            r#"pw
+---
+path: "C:\\new"
+quote: "say \"hi\"\tthen\nleave"
+odd: "a\qb\"
+"#,
+        );
+        assert_eq!(entry.fields, [field("path", r"C:\new"), field("quote", "say \"hi\"\tthen\nleave"), field("odd", r"a\qb\")]);
     }
 
     #[test]
