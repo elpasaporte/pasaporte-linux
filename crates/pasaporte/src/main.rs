@@ -15,7 +15,16 @@ fn main() -> glib::ExitCode {
     let app = adw::Application::builder().application_id(APP_ID).build();
     app.connect_startup(|app| {
         style::load();
-        let quit = gtk::gio::ActionEntry::builder("quit").activate(|app: &adw::Application, _, _| app.quit()).build();
+        // Closing each window first runs its close-request handler, which
+        // clears the clipboard and closes the shown entry; quit alone skips it.
+        let quit = gtk::gio::ActionEntry::builder("quit")
+            .activate(|app: &adw::Application, _, _| {
+                for window in app.windows() {
+                    window.close();
+                }
+                app.quit();
+            })
+            .build();
         app.add_action_entries([quit]);
         app.set_accels_for_action("app.quit", &["<Control>q"]);
         app.set_accels_for_action("window.close", &["<Control>w"]);
