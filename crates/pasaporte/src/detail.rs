@@ -12,6 +12,7 @@ use pasaporte_core::entry::Entry;
 use pasaporte_core::gopass::Gopass;
 use pasaporte_core::passkey::{self, Passkey};
 use pasaporte_core::totp::{self, Totp};
+use zeroize::Zeroizing;
 
 use crate::clipboard::SecretClipboard;
 
@@ -75,7 +76,7 @@ impl Detail {
     pub fn open(self: &Rc<Self>, gopass: Gopass, name: &str) {
         let request = self.request.get() + 1;
         self.request.set(request);
-        self.stop_timer();
+        self.leave();
         let (folder, leaf) = name.rsplit_once('/').unwrap_or(("", name));
         self.title.set_title(leaf);
         self.title.set_subtitle(folder);
@@ -86,7 +87,7 @@ impl Detail {
         let name = name.to_owned();
         glib::spawn_future_local(async move {
             let shown = name.clone();
-            let decrypted = gio::spawn_blocking(move || gopass.show(&shown)).await;
+            let decrypted = gio::spawn_blocking(move || gopass.show(&shown).map(Zeroizing::new)).await;
             let Some(this) = weak.upgrade() else { return };
             if this.request.get() != request {
                 return;
@@ -99,10 +100,19 @@ impl Detail {
         });
     }
 
-    /// Stops what runs for the shown entry, as when the window closes.
+    /// Stops what runs for the shown entry and drops it, as when the window closes.
     pub fn close(&self) {
         self.request.set(self.request.get() + 1);
+        self.leave();
+    }
+
+    /// Drops the shown entry: its timer, and its rows with the closures that
+    /// hold its secrets.
+    fn leave(&self) {
         self.stop_timer();
+        while let Some(child) = self.content.first_child() {
+            self.content.remove(&child);
+        }
     }
 
     fn fail(&self, name: &str, message: &str) {
@@ -112,9 +122,7 @@ impl Detail {
     }
 
     fn show(self: &Rc<Self>, text: &str) {
-        while let Some(child) = self.content.first_child() {
-            self.content.remove(&child);
-        }
+        self.leave();
         let entry = Entry::parse(text);
 
         let mut login: Vec<gtk::Widget> = Vec::new();
@@ -193,7 +201,7 @@ impl Detail {
     fn plain_row(self: &Rc<Self>, title: &str, value: &str) -> adw::ActionRow {
         let row = row(title, value);
         row.set_subtitle_selectable(true);
-        row.add_suffix(&self.copy_button(title, value.to_owned()));
+        row.add_suffix(&self.copy_button(title, Zeroizing::new(value.to_owned())));
         row
     }
 
@@ -205,18 +213,18 @@ impl Detail {
             .valign(gtk::Align::Center)
             .css_classes(["flat"])
             .build();
-        let shown = value.to_owned();
+        let shown = Zeroizing::new(value.to_owned());
         let weak_row = row.downgrade();
         reveal.connect_toggled(move |button| {
             let Some(row) = weak_row.upgrade() else { return };
             let on = button.is_active();
-            row.set_subtitle(if on { &shown } else { MASK });
+            row.set_subtitle(if on { shown.as_str() } else { MASK });
             row.set_subtitle_selectable(on);
             button.set_icon_name(if on { "view-conceal-symbolic" } else { "view-reveal-symbolic" });
             button.set_tooltip_text(Some(if on { "Hide" } else { "Show" }));
         });
         row.add_suffix(&reveal);
-        row.add_suffix(&self.copy_button(title, value.to_owned()));
+        row.add_suffix(&self.copy_button(title, Zeroizing::new(value.to_owned())));
         row
     }
 
@@ -256,7 +264,7 @@ impl Detail {
         row
     }
 
-    fn copy_button(self: &Rc<Self>, what: &str, value: String) -> gtk::Button {
+    fn copy_button(self: &Rc<Self>, what: &str, value: Zeroizing<String>) -> gtk::Button {
         let button = icon_button("edit-copy-symbolic", "Copy");
         let this: Weak<Self> = Rc::downgrade(self);
         let what = what.to_owned();
