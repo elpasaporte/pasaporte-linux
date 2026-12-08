@@ -10,16 +10,17 @@
 //!   colon, so `path: //nas/share` is a field and a bare `https://x` is not.
 //! - **YAML**: free text (where an `otpauth://` line lives), a `---` line,
 //!   then a top-level mapping. Quoted values are unquoted, `|` and `>` blocks
-//!   are joined, and a nested list or map is kept as its text.
+//!   and plain values that go on over indented lines are joined, a nested list
+//!   or map is kept as its text, and comment lines go to the notes.
 //!
 //! As in gopass, the body is read as YAML only when what follows the `---`
 //! line is a mapping; otherwise the whole body is read as key-value, with the
 //! `---` line in the notes.
 //!
-//! Parsing never fails and never drops a line: a file nobody can make sense of
-//! is still a password on its first line and notes after it, which is how
-//! `pass show` reads it. This app never writes an entry, so nothing here
-//! formats one back.
+//! Parsing never fails and never drops a line's text; only the `---` line that
+//! starts the YAML is not shown. A file nobody can make sense of is still a
+//! password on its first line and notes after it, which is how `pass show`
+//! reads it. This app never writes an entry, so nothing here formats one back.
 
 const OTP_SCHEME: &str = "otpauth://";
 const USERNAME_KEYS: [&str; 4] = ["login", "username", "user", "email"];
@@ -58,7 +59,7 @@ impl Entry {
         let yaml = body.iter().position(|line| is_separator(line)).and_then(|at| Some((&body[..at], yaml_mapping(&body[at + 1..])?)));
         let mut entry = Self { password, fields: Vec::new(), otp_line: None, notes: String::new(), yaml: yaml.is_some() };
         let mut notes = Vec::new();
-        let (free, mapping) = yaml.unwrap_or((body, Vec::new()));
+        let (free, (mapping, comments)) = yaml.unwrap_or((body, (Vec::new(), Vec::new())));
         for line in free {
             if entry.otp_line.is_none() && line.trim_start().starts_with(OTP_SCHEME) {
                 entry.otp_line = Some(line.trim().to_owned());
@@ -69,6 +70,7 @@ impl Entry {
             }
         }
         entry.fields.extend(mapping);
+        notes.extend(comments);
         notes.join("\n").trim_end().clone_into(&mut entry.notes);
         entry
     }
@@ -142,17 +144,24 @@ fn is_separator(line: &str) -> bool {
     after.is_empty() || (after.len() < rest.len() && after.starts_with('#'))
 }
 
-/// The top-level `key: value` pairs of a YAML mapping, with what each needs
-/// of YAML's scalars; anything else under a key is kept as its text. `None`
-/// when [lines] are not a mapping: a top-level line that is not a key, or an
-/// indented line before the first key.
-fn yaml_mapping(lines: &[&str]) -> Option<Vec<Field>> {
+/// A YAML mapping's top-level `key: value` pairs, with what each needs of
+/// YAML's scalars, and its comment lines; anything else under a key is kept as
+/// its text. `None` when [lines] are not a mapping this reads whole: a
+/// top-level line that is not a key, an indented line before the first key, or
+/// an inline value whose indented lines it cannot join (a quoted or flow value,
+/// or one with a `: ` or a comment in them), so that no line is lost.
+fn yaml_mapping<'a>(lines: &[&'a str]) -> Option<(Vec<Field>, Vec<&'a str>)> {
     let mut fields = Vec::new();
+    let mut comments = Vec::new();
     let mut i = 0;
     while i < lines.len() {
         let line = lines[i];
         i += 1;
-        if line.trim().is_empty() || line.starts_with('#') {
+        if line.trim().is_empty() {
+            continue;
+        }
+        if line.starts_with('#') {
+            comments.push(line);
             continue;
         }
         let (key, value) = line.split_once(": ").or_else(|| line.strip_suffix(':').map(|key| (key, "")))?;
@@ -161,7 +170,11 @@ fn yaml_mapping(lines: &[&str]) -> Option<Vec<Field>> {
         }
         let value = value.trim();
         let start = i;
-        while i < lines.len() && (lines[i].starts_with([' ', '\t']) || lines[i].trim().is_empty()) {
+        // A block sequence may sit at the key's own indentation.
+        let sequence = value.is_empty() && lines[i..].iter().find(|l| !l.trim().is_empty()).is_some_and(|l| is_sequence_item(l));
+        while i < lines.len()
+            && (lines[i].starts_with([' ', '\t']) || lines[i].trim().is_empty() || (sequence && is_sequence_item(lines[i])))
+        {
             i += 1;
         }
         let block = &lines[start..i];
@@ -172,12 +185,48 @@ fn yaml_mapping(lines: &[&str]) -> Option<Vec<Field>> {
             joined.trim_end().to_owned()
         } else if value.is_empty() {
             dedent(block).join("\n").trim_end().to_owned()
-        } else {
+        } else if block.iter().all(|l| l.trim().is_empty()) {
             unquote(value)
+        } else {
+            fold_plain(value, block)?
         };
         fields.push(Field { key: unquote(key.trim()), value });
     }
-    Some(fields)
+    Some((fields, comments))
+}
+
+fn is_sequence_item(line: &str) -> bool {
+    line == "-" || line.starts_with("- ")
+}
+
+/// A plain scalar that goes on over indented lines, folded as YAML folds it:
+/// a line break is a space and a blank line is a line break. `None` for a value
+/// this would read differently from YAML.
+fn fold_plain(first: &str, block: &[&str]) -> Option<String> {
+    if first.starts_with(['\'', '"', '[', '{']) {
+        return None;
+    }
+    let mut out = first.to_owned();
+    let mut breaks = 0;
+    for line in block {
+        let line = line.trim();
+        if line.is_empty() {
+            breaks += 1;
+            continue;
+        }
+        if line.contains(": ") || line.ends_with(':') || line.starts_with('#') || line.contains(" #") {
+            return None;
+        }
+        if breaks == 0 {
+            out.push(' ');
+        }
+        for _ in 0..breaks {
+            out.push('\n');
+        }
+        breaks = 0;
+        out.push_str(line);
+    }
+    Some(out)
 }
 
 fn dedent<'a>(block: &[&'a str]) -> Vec<&'a str> {
@@ -286,7 +335,7 @@ mod tests {
         assert_eq!(entry.username(), Some("o'brien"));
         assert_eq!(entry.url(), Some("https://example.com"));
         assert_eq!(entry.otp().as_deref(), Some("otpauth://totp/y?secret=JBSWY3DPEHPK3PXP"));
-        assert_eq!(entry.notes, "body text");
+        assert_eq!(entry.notes, "body text\n# a comment");
         assert_eq!(
             entry.other_fields().collect::<Vec<_>>(),
             [&field("recovery", "one\ntwo"), &field("folded", "a b"), &field("tags", "- x\n- y")]
@@ -313,6 +362,29 @@ mod tests {
         assert!(entry.yaml);
         assert_eq!(entry.notes, "user: in the body");
         assert_eq!(entry.fields, [field("url", "https://example.com"), field("empty", "")]);
+    }
+
+    #[test]
+    fn keeps_every_line_after_a_yaml_key() {
+        let entry = Entry::parse("pw\n---\nuser: bob\n  more text\n\n  after a blank\n# old pin 1234\nurl: x\n");
+        assert!(entry.yaml);
+        assert_eq!(entry.fields, [field("user", "bob more text\nafter a blank"), field("url", "x")]);
+        assert_eq!(entry.notes, "# old pin 1234");
+
+        // YAML would refuse these or read them in ways this does not, so the
+        // body is read as key-value and every line stays.
+        for body in ["---\nuser: 'bob\n  more'\n", "---\nuser: bob\n  pin: 1234\n", "---\nuser: bob\n  # a comment\n"] {
+            let entry = Entry::parse(&format!("pw\n{body}"));
+            assert!(!entry.yaml, "{body}");
+            assert_eq!(entry.notes.lines().count() + entry.fields.len(), body.lines().count(), "{body}");
+        }
+    }
+
+    #[test]
+    fn reads_a_sequence_at_the_key_indentation() {
+        let entry = Entry::parse("pw\n---\nurls:\n- https://a\n- https://b\nuser: bob\n");
+        assert!(entry.yaml);
+        assert_eq!(entry.fields, [field("urls", "- https://a\n- https://b"), field("user", "bob")]);
     }
 
     #[test]
