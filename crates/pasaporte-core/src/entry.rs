@@ -12,9 +12,14 @@
 //!   then a top-level mapping. Quoted values are unquoted, `|` and `>` blocks
 //!   are joined, and a nested list or map is kept as its text.
 //!
-//! Parsing never fails: a file nobody can make sense of is still a password on
-//! its first line and notes after it, which is how `pass show` reads it. This
-//! app never writes an entry, so nothing here formats one back.
+//! As in gopass, the body is read as YAML only when what follows the `---`
+//! line is a mapping; otherwise the whole body is read as key-value, with the
+//! `---` line in the notes.
+//!
+//! Parsing never fails and never drops a line: a file nobody can make sense of
+//! is still a password on its first line and notes after it, which is how
+//! `pass show` reads it. This app never writes an entry, so nothing here
+//! formats one back.
 
 const OTP_SCHEME: &str = "otpauth://";
 const USERNAME_KEYS: [&str; 4] = ["login", "username", "user", "email"];
@@ -50,13 +55,10 @@ impl Entry {
         let lines: Vec<&str> = text.split('\n').map(|line| line.strip_suffix('\r').unwrap_or(line)).collect();
         let password = lines[0].to_owned();
         let body = &lines[1..];
-        let separator = body.iter().position(|line| is_separator(line));
-        let mut entry = Self { password, fields: Vec::new(), otp_line: None, notes: String::new(), yaml: separator.is_some() };
+        let yaml = body.iter().position(|line| is_separator(line)).and_then(|at| Some((&body[..at], yaml_mapping(&body[at + 1..])?)));
+        let mut entry = Self { password, fields: Vec::new(), otp_line: None, notes: String::new(), yaml: yaml.is_some() };
         let mut notes = Vec::new();
-        let (free, mapping) = match separator {
-            Some(at) => (&body[..at], &body[at + 1..]),
-            None => (body, &[][..]),
-        };
+        let (free, mapping) = yaml.unwrap_or((body, Vec::new()));
         for line in free {
             if entry.otp_line.is_none() && line.trim_start().starts_with(OTP_SCHEME) {
                 entry.otp_line = Some(line.trim().to_owned());
@@ -66,9 +68,7 @@ impl Entry {
                 notes.push(*line);
             }
         }
-        if separator.is_some() {
-            entry.fields.extend(yaml_mapping(mapping));
-        }
+        entry.fields.extend(mapping);
         notes.join("\n").trim_end().clone_into(&mut entry.notes);
         entry
     }
@@ -143,17 +143,22 @@ fn is_separator(line: &str) -> bool {
 }
 
 /// The top-level `key: value` pairs of a YAML mapping, with what each needs
-/// of YAML's scalars; anything else under a key is kept as its text.
-fn yaml_mapping(lines: &[&str]) -> Vec<Field> {
+/// of YAML's scalars; anything else under a key is kept as its text. `None`
+/// when [lines] are not a mapping: a top-level line that is not a key, or an
+/// indented line before the first key.
+fn yaml_mapping(lines: &[&str]) -> Option<Vec<Field>> {
     let mut fields = Vec::new();
     let mut i = 0;
     while i < lines.len() {
         let line = lines[i];
         i += 1;
-        if line.trim().is_empty() || line.starts_with('#') || line.starts_with(char::is_whitespace) {
+        if line.trim().is_empty() || line.starts_with('#') {
             continue;
         }
-        let Some((key, value)) = line.split_once(':') else { continue };
+        let (key, value) = line.split_once(": ").or_else(|| line.strip_suffix(':').map(|key| (key, "")))?;
+        if key.trim().is_empty() || key.starts_with(char::is_whitespace) {
+            return None;
+        }
         let value = value.trim();
         let start = i;
         while i < lines.len() && (lines[i].starts_with([' ', '\t']) || lines[i].trim().is_empty()) {
@@ -172,7 +177,7 @@ fn yaml_mapping(lines: &[&str]) -> Vec<Field> {
         };
         fields.push(Field { key: unquote(key.trim()), value });
     }
-    fields
+    Some(fields)
 }
 
 fn dedent<'a>(block: &[&'a str]) -> Vec<&'a str> {
@@ -261,6 +266,28 @@ mod tests {
             entry.other_fields().collect::<Vec<_>>(),
             [&field("recovery", "one\ntwo"), &field("folded", "a b"), &field("tags", "- x\n- y")]
         );
+    }
+
+    #[test]
+    fn reads_the_body_as_key_value_when_no_mapping_follows_the_separator() {
+        let entry = Entry::parse("pw\nuser: bob\n---\nsecurity questions below\nmother's maiden\n");
+        assert!(!entry.yaml);
+        assert_eq!(entry.username(), Some("bob"));
+        assert_eq!(entry.notes, "---\nsecurity questions below\nmother's maiden");
+
+        for body in ["---\n  indented first\nkey: value\n", "---\nkey: value\n- a list item\n", "---\nkey: value\na:b\n"] {
+            let entry = Entry::parse(&format!("pw\n{body}"));
+            assert!(!entry.yaml, "{body}");
+            assert_eq!(entry.notes.lines().count() + entry.fields.len(), body.lines().count(), "{body}");
+        }
+    }
+
+    #[test]
+    fn keeps_the_free_text_of_a_yaml_entry_in_the_notes() {
+        let entry = Entry::parse("pw\nuser: in the body\n---\nurl: https://example.com\nempty:\n");
+        assert!(entry.yaml);
+        assert_eq!(entry.notes, "user: in the body");
+        assert_eq!(entry.fields, [field("url", "https://example.com"), field("empty", "")]);
     }
 
     #[test]
