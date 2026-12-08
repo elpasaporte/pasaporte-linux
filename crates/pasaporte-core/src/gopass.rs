@@ -93,8 +93,10 @@ impl Gopass {
 
     fn run(&self, args: &[&str]) -> Result<String, Error> {
         let mut command = Command::new(&self.program);
-        // Its own process group, so a timeout also ends the gpg and pinentry
-        // it started, which hold its pipes open.
+        // Its own process group, so a timeout also ends the gpg it started,
+        // which holds its pipes open. pinentry is not in the group: gpg-agent
+        // starts it, so it stays until the person answers it or gpg-agent
+        // ends it.
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
         let mut child = command
@@ -156,12 +158,10 @@ fn wait(child: &mut Child, timeout: Duration) -> Result<ExitStatus, Error> {
 
 fn kill_group(child: &mut Child) {
     #[cfg(unix)]
+    if let Ok(group) = i32::try_from(child.id())
+        && nix::sys::signal::killpg(nix::unistd::Pid::from_raw(group), nix::sys::signal::Signal::SIGKILL).is_ok()
     {
-        let group = format!("-{}", child.id());
-        let killed = Command::new("kill").args(["-KILL", "--", &group]).stderr(Stdio::null()).status();
-        if killed.is_ok_and(|status| status.success()) {
-            return;
-        }
+        return;
     }
     // The process may have ended on its own already; waiting tells.
     let _ = child.kill();
