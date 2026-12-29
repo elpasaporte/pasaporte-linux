@@ -170,15 +170,19 @@ fn kill_group(child: &mut Child) {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::fs;
-    use std::os::unix::fs::PermissionsExt;
+    use std::io::Write as _;
     use std::path::Path;
 
     /// A stand-in for gopass: a shell script with the given body.
     fn script(dir: &Path, body: &str) -> Gopass {
         let path = dir.join("gopass");
-        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        // A shell writes the file, not this process: a test on another thread
+        // that forks while the file is open here would keep it open, and Linux
+        // then refuses to run it ("Text file busy").
+        let mut writer =
+            Command::new("/bin/sh").args(["-c", r#"cat > "$0" && chmod 755 "$0""#]).arg(&path).stdin(Stdio::piped()).spawn().unwrap();
+        writer.stdin.take().unwrap().write_all(format!("#!/bin/sh\n{body}\n").as_bytes()).unwrap();
+        assert!(writer.wait().unwrap().success());
         Gopass::at(path)
     }
 
