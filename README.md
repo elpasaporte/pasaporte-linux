@@ -1,38 +1,43 @@
-# Pasaporte for Linux: "pasaporte" is Spanish for "passport"
+# pasaporte-linux
 
-![El Pasaporte logo: a passport with a key on its cover](https://raw.githubusercontent.com/elpasaporte/.github/main/brand/logo.svg)
+<p align="center">
+  <img src=".github/assets/banner.webp" alt="pasaporte-linux: a panda and a penguin search a list of keys on a monitor" width="880">
+</p>
 
-A Linux desktop app for a [gopass](https://www.gopass.pw/) password store. It searches the store, copies passwords and one-time codes, and shows the passkeys that gopass keeps. It is the desktop companion to [puente](https://github.com/elpasaporte/puente), the browser extension, and part of the [elpasaporte](https://github.com/elpasaporte) family with [pasaporte-android](https://github.com/elpasaporte/pasaporte-android) on Android.
+<p align="center">
+  <a href="https://github.com/elpasaporte/pasaporte-linux/actions/workflows/ci.yaml"><img src="https://img.shields.io/github/actions/workflow/status/elpasaporte/pasaporte-linux/ci.yaml?branch=main&style=flat-square&label=ci" alt="ci"></a>
+  <a href="https://github.com/elpasaporte/pasaporte-linux/blob/main/Cargo.toml"><img src="https://img.shields.io/badge/Rust-GTK_4-0891b2?style=flat-square" alt="gtk"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-6366f1?style=flat-square" alt="license"></a>
+  <a href="https://elpasaporte.github.io"><img src="https://img.shields.io/badge/part_of-El_Pasaporte-312e81?style=flat-square" alt="El Pasaporte"></a>
+</p>
 
-It is written in Rust with GTK 4 and libadwaita, and wears puente's look: its blue accent and a soft aurora behind frosted lists, in light and dark.
+*Pasaporte* is Spanish for "passport". This is the Linux desktop app for a [gopass](https://www.gopass.pw/) password store: search the store, and copy a password or a one-time code.
 
-## Status
+- 🔎 **Fast search**: type a few letters of a name, in order. It ranks the results as the Android app does.
+- ⏱️ **One-time codes** with a live countdown.
+- 🪪 **Passkeys** that gopass keeps, with their site, account and algorithm.
+- 📋 **A careful clipboard**: it clears after 45 seconds, and asks clipboard managers to skip secrets.
+- 🙈 **Masked** until you show a secret.
+- 🛡️ **gopass decrypts**: Pasaporte never reads a key.
 
-Early. The app reads the store and never writes to it. It has no editing, no sync and no mounted sub-stores yet. There is no release yet and no distribution package.
+It is written in Rust with GTK 4 and libadwaita, in light and dark. It is part of [El Pasaporte](https://github.com/elpasaporte), with [puente](https://github.com/elpasaporte/puente) for the browser and [pasaporte-android](https://github.com/elpasaporte/pasaporte-android) for the phone.
 
-## Features
+> [!NOTE]
+> The app is young. It reads the store and never writes to it, so it has no editing and no sync, and it doesn't show mounted sub-stores. There is no release or package yet.
 
-- Fuzzy search, ranked as in pasaporte-android
-- Entries and passkeys on two pages
-- Decryption by gopass only: Pasaporte never reads a key
-- TOTP codes with a live countdown
-- gopass 1.17.6 passkeys, with their site, account and algorithm
-- A clipboard that clears after 45 seconds and marks secrets so that clipboard managers can skip them
-- Secrets stay masked until you show them
+## 🚀 Install
 
-[docs/design.md](docs/design.md) describes each feature in detail and the layout of the code.
-
-## Install
-
-Build it from source; there is no release to download. Pasaporte needs GTK 4.14 or later, libadwaita 1.5 or later, and gopass on the `PATH`. The build needs Rust (latest stable) and [just](https://github.com/casey/just):
+You need GTK 4.14 or later, libadwaita 1.5 or later, and gopass on the `PATH`. To build it you also need the latest stable Rust and [just](https://github.com/casey/just).
 
 ```bash
+git clone https://github.com/elpasaporte/pasaporte-linux
+cd pasaporte-linux
 just install
 ```
 
 This installs `pasaporte` into `~/.local/bin`, with its desktop entry and icon.
 
-## Use
+## ⌨️ Use
 
 | Key | Action |
 | --- | --- |
@@ -44,7 +49,7 @@ This installs `pasaporte` into `~/.local/bin`, with its desktop entry and icon.
 
 Pasaporte reads the store in `$PASSWORD_STORE_DIR`, else gopass's root store. [docs/design.md](docs/design.md#where-it-finds-the-store-and-gopass) says where it looks for the store and for gopass.
 
-## Build
+## 🛠️ Development
 
 ```bash
 just ci           # rustfmt, clippy and the tests, without GTK
@@ -53,6 +58,8 @@ just test-gopass  # real gopass and gpg on a throwaway store
 just run
 ```
 
+[docs/design.md](docs/design.md) describes each feature in detail and the layout of the code.
+
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The illustration in the banner was made with an image model.
